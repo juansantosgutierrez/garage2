@@ -110,9 +110,8 @@ def cargar_datos():
             "ESTADO", "TOTAL COBRADO", "FILA_SHEET"
         ])
 
-    for col in ["FECHA HORA ENTRADA", "FECHA HORA SALIDA"]:
-        if col in df_cam.columns:
-            df_cam[col + "_DT"] = pd.to_datetime(df_cam[col], dayfirst=True, errors="coerce")
+   for col in ["FECHA HORA ENTRADA", "FECHA HORA SALIDA"]:
+        df_cam[col + "_DT"] = pd.to_datetime(df_cam[col], format="mixed", dayfirst=True, errors="coerce")
         else:
             df_cam[col + "_DT"] = pd.NaT
 
@@ -136,7 +135,7 @@ def cargar_datos():
     col_fecha_g = next((c for c in df_gas.columns if "FECHA" in c.upper()), "FECHA")
     df_gas["MONTO_NUM"] = df_gas[col_monto_g].apply(limpiar_monto) if col_monto_g in df_gas.columns else 0
     if col_fecha_g in df_gas.columns:
-        df_gas["FECHA_DT"] = pd.to_datetime(df_gas[col_fecha_g], dayfirst=True, errors="coerce").dt.date
+        df_gas["FECHA_DT"] = pd.to_datetime(df_gas[col_fecha_g], format="mixed", dayfirst=True, errors="coerce").dt.normalize()
     else:
         df_gas["FECHA_DT"] = pd.NaT
 
@@ -167,18 +166,20 @@ except Exception as e:
 fecha_str = fecha_sel.strftime("%Y-%m-%d")
 
 # --- PROCESAMIENTO DEL DIA SELECCIONADO ---
+fecha_ts = pd.Timestamp(fecha_sel)
 df_cam["FECHA_MOV_DT"] = df_cam["FECHA HORA SALIDA_DT"].fillna(df_cam["FECHA HORA ENTRADA_DT"])
-df_cam["FECHA_MOV"] = df_cam["FECHA_MOV_DT"].dt.date
 
-movimientos_dia = df_cam[df_cam["FECHA_MOV"] == fecha_sel].copy()
+movimientos_dia = df_cam[df_cam["FECHA_MOV_DT"].dt.normalize() == fecha_ts].copy()
 pagados_dia = movimientos_dia[movimientos_dia["ESTADO_NORM"] == "PAGADO"].copy()
 volveran_dia = movimientos_dia[movimientos_dia["ESTADO_NORM"].str.contains("VOLVERA", na=False)].copy()
 
-entraron_dia = df_cam[df_cam["FECHA HORA ENTRADA_DT"].dt.date == fecha_sel].copy()
-salieron_dia = df_cam[df_cam["FECHA HORA SALIDA_DT"].dt.date == fecha_sel].copy()
+entraron_dia = df_cam[df_cam["FECHA HORA ENTRADA_DT"].dt.normalize() == fecha_ts].copy()
+salieron_dia = df_cam[df_cam["FECHA HORA SALIDA_DT"].dt.normalize() == fecha_ts].copy()
 quedaron_dia = entraron_dia[
-    entraron_dia["FECHA HORA SALIDA_DT"].isna() | (entraron_dia["FECHA HORA SALIDA_DT"].dt.date > fecha_sel)
+    entraron_dia["FECHA HORA SALIDA_DT"].isna() | (entraron_dia["FECHA HORA SALIDA_DT"].dt.normalize() > fecha_ts)
 ].copy()
+
+gastos_dia = df_gas[df_gas["FECHA_DT"] == fecha_ts].copy()
 
 gastos_dia = df_gas[df_gas["FECHA_DT"] == fecha_sel].copy()
 
