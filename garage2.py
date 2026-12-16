@@ -109,7 +109,6 @@ def cargar_datos():
             "FECHA HORA ENTRADA", "FECHA HORA SALIDA",
             "ESTADO", "TOTAL COBRADO", "FILA_SHEET"
         ])
-
    for col in ["FECHA HORA ENTRADA", "FECHA HORA SALIDA"]:
         df_cam[col + "_DT"] = pd.to_datetime(df_cam[col], format="mixed", dayfirst=True, errors="coerce")
         else:
