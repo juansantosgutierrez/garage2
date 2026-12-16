@@ -26,7 +26,7 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # --- PARAMETROS ---
-SHEET_ID = "1Y6y_hTRG-FJ6RdWfF6vETzxpyHBKvCLG9GgXa4eelbM"
+SHEET_ID = "1LSJmXt8RB-NdS_RGxzt4KUUXep6bskLa_uVLVjBl4Tw"
 ZONA_CHILE = ZoneInfo("America/Santiago")
 
 MESES_ES = {
