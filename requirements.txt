@@ -1,0 +1,6 @@
+streamlit
+pandas
+altair
+gspread
+google-auth
+tzdata
