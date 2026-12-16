@@ -10,7 +10,7 @@ import unicodedata
 import re
 
 # --- CONFIGURACION DE PAGINA ---
-st.set_page_config(page_title="Panel de Control - Garage2", layout="wide")
+st.set_page_config(page_title="Panel de Control - Garage", layout="wide")
 
 st.markdown("""
     <style>
@@ -71,13 +71,12 @@ def conectar_sheets():
     return client.open_by_key(SHEET_ID)
 
 def obtener_o_crear_hoja(sh, nombre, encabezados):
-    objetivo = nombre.strip().upper()
-    for ws in sh.worksheets():
-        if ws.title.strip().upper() == objetivo:
-            return ws
-    ws = sh.add_worksheet(title=nombre, rows="1000", cols=str(len(encabezados)))
-    ws.append_row(encabezados)
-    return ws
+    try:
+        return sh.worksheet(nombre)
+    except gspread.WorksheetNotFound:
+        ws = sh.add_worksheet(title=nombre, rows="1000", cols=str(len(encabezados)))
+        ws.append_row(encabezados)
+        return ws
 
 def marcar_filas_como_pagado(filas):
     if not filas:
