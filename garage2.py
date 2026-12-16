@@ -10,7 +10,7 @@ import unicodedata
 import re
 
 # --- CONFIGURACION DE PAGINA ---
-st.set_page_config(page_title="Panel de Control - Garage", layout="wide")
+st.set_page_config(page_title="Panel de Control - Garage 2", layout="wide")
 
 st.markdown("""
     <style>
@@ -61,28 +61,42 @@ def formato_pesos(valor):
 
 # --- CONEXION GOOGLE SHEETS ---
 @st.cache_resource
-def conectar_sheets():
+def conectar_sheets(sheet_id):
     scopes = [
         "https://www.googleapis.com/auth/spreadsheets",
         "https://www.googleapis.com/auth/drive"
     ]
     creds = Credentials.from_service_account_info(st.secrets["gcp_service_account"], scopes=scopes)
     client = gspread.authorize(creds)
-    return client.open_by_key(SHEET_ID)
+    return client.open_by_key(sheet_id)
 
 def obtener_o_crear_hoja(sh, nombre, encabezados):
-    try:
-        return sh.worksheet(nombre)
-    except gspread.WorksheetNotFound:
-        ws = sh.add_worksheet(title=nombre, rows="1000", cols=str(len(encabezados)))
-        ws.append_row(encabezados)
-        return ws
+    objetivo = nombre.strip().upper()
+    for ws in sh.worksheets():
+        if ws.title.strip().upper() == objetivo:
+            return ws
+    ws = sh.add_worksheet(title=nombre, rows="1000", cols=str(len(encabezados)))
+    ws.append_row(encabezados)
+    return ws
+
+def obtener_hoja_camiones(sh):
+    hojas = sh.worksheets()
+    for ws in hojas:
+        if ws.title.strip().upper() in ["GASTOS", "CIERRES"]:
+            continue
+        encabezados = [h.strip().upper() for h in ws.row_values(1)]
+        if "PATENTE" in encabezados:
+            return ws
+    for ws in hojas:
+        if ws.title.strip().upper() not in ["GASTOS", "CIERRES"]:
+            return ws
+    return sh.get_worksheet(0)
 
 def marcar_filas_como_pagado(filas):
     if not filas:
         return
-    sh = conectar_sheets()
-    ws = sh.get_worksheet(0)
+    sh = conectar_sheets(SHEET_ID)
+    ws = obtener_hoja_camiones(sh)
     headers = [h.strip() for h in ws.row_values(1)]
     if "ESTADO" in headers:
         col_est_idx = headers.index("ESTADO") + 1
@@ -93,11 +107,13 @@ def marcar_filas_como_pagado(filas):
         ws.batch_update(actualizaciones)
 
 @st.cache_data(ttl=15)
-def cargar_datos():
-    sh = conectar_sheets()
+def cargar_datos(sheet_id):
+    sh = conectar_sheets(sheet_id)
+    nombre_archivo = sh.title
 
-    # 1. Hoja principal de camiones
-    ws_cam = sh.get_worksheet(0)
+    # 1. Hoja principal de camiones (detectada automaticamente)
+    ws_cam = obtener_hoja_camiones(sh)
+    nombre_hoja_cam = ws_cam.title
     datos_cam = ws_cam.get_all_values()
     if len(datos_cam) > 1:
         headers = [h.strip() for h in datos_cam[0]]
@@ -109,18 +125,21 @@ def cargar_datos():
             "FECHA HORA ENTRADA", "FECHA HORA SALIDA",
             "ESTADO", "TOTAL COBRADO", "FILA_SHEET"
         ])
-   for col in ["FECHA HORA ENTRADA", "FECHA HORA SALIDA"]:
-        df_cam[col + "_DT"] = pd.to_datetime(df_cam[col], format="mixed", dayfirst=True, errors="coerce")
-        else:
-            df_cam[col + "_DT"] = pd.NaT
 
-    df_cam["MONTO_NUM"] = df_cam["TOTAL COBRADO"].apply(limpiar_monto) if "TOTAL COBRADO" in df_cam.columns else 0
-    df_cam["PATENTE"] = df_cam["PATENTE"].astype(str).str.strip().str.upper() if "PATENTE" in df_cam.columns else ""
-    df_cam["NOMBRE"] = df_cam["NOMBRE"].astype(str).str.strip() if "NOMBRE" in df_cam.columns else ""
-    df_cam["ESTADO"] = df_cam["ESTADO"].astype(str).str.strip().str.upper() if "ESTADO" in df_cam.columns else ""
+    for col in ["ID", "PATENTE", "NOMBRE", "TELEFONO", "FECHA HORA ENTRADA", "FECHA HORA SALIDA", "ESTADO", "TOTAL COBRADO"]:
+        if col not in df_cam.columns:
+            df_cam[col] = ""
+
+    for col in ["FECHA HORA ENTRADA", "FECHA HORA SALIDA"]:
+        df_cam[col + "_DT"] = pd.to_datetime(df_cam[col], format="mixed", dayfirst=True, errors="coerce")
+
+    df_cam["MONTO_NUM"] = df_cam["TOTAL COBRADO"].apply(limpiar_monto)
+    df_cam["PATENTE"] = df_cam["PATENTE"].astype(str).str.strip().str.upper()
+    df_cam["NOMBRE"] = df_cam["NOMBRE"].astype(str).str.strip()
+    df_cam["ESTADO"] = df_cam["ESTADO"].astype(str).str.strip().str.upper()
     df_cam["ESTADO_NORM"] = df_cam["ESTADO"].apply(normalizar_texto)
 
-    # 2. Hoja de Gastos
+    # 2. Hoja de Gastos (ignora mayusculas/espacios)
     ws_gas = obtener_o_crear_hoja(sh, "GASTOS", ["ID", "FECHA", "HORA", "DESCRIPCION", "MONTO"])
     datos_gas = ws_gas.get_all_values()
     if len(datos_gas) > 1:
@@ -146,21 +165,23 @@ def cargar_datos():
     else:
         df_cie = pd.DataFrame(columns=["FECHA", "HORA_CIERRE", "INGRESO_AL_CIERRE", "GASTO_AL_CIERRE", "NETO_AL_CIERRE"])
 
-    return df_cam, df_gas, df_cie
+    return df_cam, df_gas, df_cie, nombre_archivo, nombre_hoja_cam
 
 # --- ENCABEZADO Y CONTROLES ---
-st.title("Control de Operaciones - Garage")
+st.title("Control de Operaciones - Garage 2")
+
+try:
+    df_cam, df_gas, df_cie, nombre_archivo, nombre_hoja_cam = cargar_datos(SHEET_ID)
+    st.caption(f"Planilla conectada: {nombre_archivo}  |  Pestana de camiones: {nombre_hoja_cam}")
+except Exception as e:
+    st.error(f"Error de conexion con Google Sheets: {e}")
+    st.stop()
+
 col_fecha, col_btn, col_esp = st.columns([1.5, 1.2, 3], vertical_alignment="bottom")
 fecha_sel = col_fecha.date_input("Fecha de consulta", ahora_chile().date())
 if col_btn.button("Actualizar datos", type="primary", use_container_width=True):
     st.cache_data.clear()
     st.rerun()
-
-try:
-    df_cam, df_gas, df_cie = cargar_datos()
-except Exception as e:
-    st.error(f"Error de conexion con Google Sheets: {e}")
-    st.stop()
 
 fecha_str = fecha_sel.strftime("%Y-%m-%d")
 
@@ -179,8 +200,6 @@ quedaron_dia = entraron_dia[
 ].copy()
 
 gastos_dia = df_gas[df_gas["FECHA_DT"] == fecha_ts].copy()
-
-gastos_dia = df_gas[df_gas["FECHA_DT"] == fecha_sel].copy()
 
 # Totales (ignorando VOLVERA en ingresos y neto)
 ingreso_total_dia = pagados_dia["MONTO_NUM"].sum()
@@ -223,7 +242,7 @@ t_resumen, t_mov, t_gastos, t_editar, t_pendientes, t_univ = st.tabs([
     "Buscador Universal"
 ])
 
-# 1. RESUMEN PRINCIPAL (ESTILO POWER BI)
+# 1. RESUMEN PRINCIPAL
 with t_resumen:
     st.subheader(f"Resumen Ejecutivo - {fecha_sel.strftime('%d/%m/%Y')}")
 
@@ -256,7 +275,7 @@ with t_resumen:
             c_info, c_act = st.columns([2, 1])
             c_info.info("Caja abierta. Al presionar cerrar caja se fijara la hora actual de Santiago para contar lo que entre hasta las 00:00 hrs.")
             if c_act.button("Cerrar caja ahora", type="primary", use_container_width=True):
-                sh = conectar_sheets()
+                sh = conectar_sheets(SHEET_ID)
                 ws_cie = obtener_o_crear_hoja(sh, "CIERRES", ["FECHA", "HORA_CIERRE", "INGRESO_AL_CIERRE", "GASTO_AL_CIERRE", "NETO_AL_CIERRE"])
                 hora_actual = ahora_chile().strftime("%H:%M:%S")
                 ws_cie.append_row([fecha_str, hora_actual, int(ingreso_total_dia), int(gasto_total_dia), int(neto_dia)])
@@ -381,8 +400,8 @@ with t_gastos:
             n_monto_g = eg3.number_input("Monto ($)", min_value=0, step=500, value=int(reg_g["MONTO_NUM"]))
 
             if st.form_submit_button("Guardar cambios del gasto", type="primary"):
-                sh = conectar_sheets()
-                ws_g = sh.worksheet("GASTOS")
+                sh = conectar_sheets(SHEET_ID)
+                ws_g = obtener_o_crear_hoja(sh, "GASTOS", ["ID", "FECHA", "HORA", "DESCRIPCION", "MONTO"])
                 h_g = [h.strip() for h in ws_g.row_values(1)]
                 cambios_g = {col_fecha_g: n_fecha_g.strip(), col_desc_g: n_desc_g.strip(), col_monto_g: int(n_monto_g)}
                 for cname, val in cambios_g.items():
@@ -394,8 +413,8 @@ with t_gastos:
 
         conf_del_g = st.checkbox(f"Confirmar eliminacion permanente del gasto en fila {fila_g}")
         if st.button("Eliminar gasto", disabled=not conf_del_g):
-            sh = conectar_sheets()
-            ws_g = sh.worksheet("GASTOS")
+            sh = conectar_sheets(SHEET_ID)
+            ws_g = obtener_o_crear_hoja(sh, "GASTOS", ["ID", "FECHA", "HORA", "DESCRIPCION", "MONTO"])
             ws_g.delete_rows(fila_g)
             st.cache_data.clear()
             st.success("Gasto eliminado.")
@@ -403,7 +422,7 @@ with t_gastos:
     else:
         st.info("No hay gastos registrados para esta fecha.")
 
-# 4. EDITAR / ELIMINAR UNIVERSAL (TODO EL GOOGLE SHEETS)
+# 4. EDITAR / ELIMINAR UNIVERSAL
 with t_editar:
     st.subheader("Edicion y eliminacion universal de registros")
     filtro_ed = st.text_input("Buscar en todo el historial (Patente, Nombre o ID):", key="filtro_ed_univ").strip().upper()
@@ -425,7 +444,7 @@ with t_editar:
 
     if not df_ed.empty:
         opciones = {
-            f"Fila {r['FILA_SHEET']} | {r['PATENTE']} | {r['NOMBRE']} | {r['ESTADO']} | Ent: {r['FECHA HORA ENTRADA']} | {formato_pesos(r['MONTO_NUM'])}": r["FILA_SHEET"]
+            f"Fila {r['FILA_SHEET']} | {r.get('PATENTE', '')} | {r.get('NOMBRE', '')} | {r.get('ESTADO', '')} | Ent: {r.get('FECHA HORA ENTRADA', '')} | {formato_pesos(r['MONTO_NUM'])}": r["FILA_SHEET"]
             for _, r in df_ed.iterrows()
         }
         sel_label = st.selectbox("Selecciona el registro:", list(opciones.keys()))
@@ -433,7 +452,7 @@ with t_editar:
         reg = df_cam[df_cam["FILA_SHEET"] == fila_num].iloc[0]
 
         estados_base = ["PAGADO", "ADENTRO", "VOLVERA"]
-        estado_actual_reg = str(reg["ESTADO"]).strip().upper()
+        estado_actual_reg = str(reg.get("ESTADO", "")).strip().upper()
         if estado_actual_reg and estado_actual_reg not in estados_base:
             estados_base.append(estado_actual_reg)
         idx_est = estados_base.index(estado_actual_reg) if estado_actual_reg in estados_base else 0
@@ -444,12 +463,12 @@ with t_editar:
             nuevo_estado = c2.selectbox("Estado", estados_base, index=idx_est)
 
             c3, c4 = st.columns(2)
-            nueva_entrada = c3.text_input("Fecha Hora Entrada", value=str(reg["FECHA HORA ENTRADA"]))
-            nueva_salida = c4.text_input("Fecha Hora Salida", value=str(reg["FECHA HORA SALIDA"]))
+            nueva_entrada = c3.text_input("Fecha Hora Entrada", value=str(reg.get("FECHA HORA ENTRADA", "")))
+            nueva_salida = c4.text_input("Fecha Hora Salida", value=str(reg.get("FECHA HORA SALIDA", "")))
 
             if st.form_submit_button("Guardar cambios", type="primary"):
-                sh = conectar_sheets()
-                ws = sh.get_worksheet(0)
+                sh = conectar_sheets(SHEET_ID)
+                ws = obtener_hoja_camiones(sh)
                 headers = [h.strip() for h in ws.row_values(1)]
 
                 actualizaciones = {
@@ -467,10 +486,10 @@ with t_editar:
                 st.rerun()
 
         st.divider()
-        confirmar_del = st.checkbox(f"Confirmar eliminacion permanente de la fila {fila_num} ({reg['PATENTE']})")
+        confirmar_del = st.checkbox(f"Confirmar eliminacion permanente de la fila {fila_num} ({reg.get('PATENTE', '')})")
         if st.button("Eliminar registro", disabled=not confirmar_del):
-            sh = conectar_sheets()
-            ws = sh.get_worksheet(0)
+            sh = conectar_sheets(SHEET_ID)
+            ws = obtener_hoja_camiones(sh)
             ws.delete_rows(fila_num)
             st.cache_data.clear()
             st.success("Registro eliminado.")
@@ -478,7 +497,7 @@ with t_editar:
     else:
         st.info("No se encontraron registros para esa busqueda.")
 
-# 5. PENDIENTES POR MES (CON MARCADO DIRECTO A PAGADO SIN CAMBIAR TOTAL COBRADO)
+# 5. PENDIENTES POR MES (CON MARCADO DIRECTO A PAGADO)
 with t_pendientes:
     st.subheader("Control de pendientes por mes (Adentro y Volvera)")
     st.caption("Marca la casilla de uno o varios camiones y presiona Confirmar PAGADO para cerrarlos en Google Sheets y quitarlos de AppSheet sin modificar el monto cobrado.")
@@ -599,7 +618,7 @@ with t_pendientes:
     else:
         st.success("No hay camiones pendientes en estado ADENTRO ni VOLVERA.")
 
-# 6. BUSCADOR UNIVERSAL (MUESTRA TODOS LOS ESTADOS Y DETALLE COMPLETO)
+# 6. BUSCADOR UNIVERSAL
 with t_univ:
     st.subheader("Buscador universal en todo el historial")
     q_univ = st.text_input("Buscar patente, nombre o telefono en todo Google Sheets:", key="busq_univ").strip().upper()
